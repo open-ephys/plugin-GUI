@@ -169,9 +169,6 @@ public:
 
     static String getEngineParameterName (const String& engineId, int parameterId);
     Array<Parameter*> getEngineParameters();
-    void showEngineOptions (Component* anchor = nullptr);
-    void closeEngineOptions();
-    void commitEngineOptions();
 
     /** Turns event recording on or off*/
     void setRecordEvents (bool);
@@ -267,9 +264,6 @@ public:
 private:
     void registerEngineParameters();
     bool validateEngineParameters();
-    void dismissEngineOptions();
-    Component::SafePointer<CallOutBox> engineOptionsPopup;
-    Component::SafePointer<Viewport> engineOptionsViewport;
 
     double resolveRecordedTimestamp (const String& streamKey, uint16 streamId, int64 sampleNumber);
 

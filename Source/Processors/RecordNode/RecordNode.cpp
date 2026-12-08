@@ -99,7 +99,6 @@ RecordNode::RecordNode()
 
 RecordNode::~RecordNode()
 {
-    dismissEngineOptions();
     editor.reset();
 }
 
@@ -481,7 +480,8 @@ String RecordNode::getEngineLibraryVersion() const
 
 void RecordNode::setEngine (String id)
 {
-    closeEngineOptions();
+    if (auto* nodeEditor = static_cast<RecordNodeEditor*> (getEditor()))
+        nodeEditor->closeEngineOptions();
 
     availableEngines = getAvailableRecordEngines();
 
@@ -826,7 +826,8 @@ bool RecordNode::isSynchronized()
 // called by GenericProcessor::enableProcessor
 bool RecordNode::startAcquisition()
 {
-    closeEngineOptions();
+    if (auto* nodeEditor = static_cast<RecordNodeEditor*> (getEditor()))
+        nodeEditor->closeEngineOptions();
     recordEvents = ((BooleanParameter*) getParameter ("events"))->getBoolValue();
     recordSpikes = ((BooleanParameter*) getParameter ("spikes"))->getBoolValue();
 
@@ -894,7 +895,8 @@ void RecordNode::startRecording()
 
     bufferOverflowed = false;
 
-    closeEngineOptions();
+    if (auto* nodeEditor = static_cast<RecordNodeEditor*> (getEditor()))
+        nodeEditor->closeEngineOptions();
 
     Array<int> chanProcessorMap;
     Array<int> chanOrderinProc;
@@ -1436,15 +1438,10 @@ void RecordNode::saveCustomParametersToXml (XmlElement* xml)
 
 void RecordNode::loadCustomParametersFromXml (XmlElement* xml)
 {
-    dismissEngineOptions();
-
-    if (xml->hasAttribute ("fifoMonitorsVisible"))
+    if (auto* nodeEditor = static_cast<RecordNodeEditor*> (getEditor()))
     {
-        if (! headlessMode)
-        {
-            RecordNodeEditor* recordNodeEditor = (RecordNodeEditor*) getEditor();
-            if (! xml->getBoolAttribute ("fifoMonitorsVisible"))
-                recordNodeEditor->fifoDrawerButton->triggerClick();
-        }
+        nodeEditor->dismissEngineOptions();
+        if (! headlessMode && ! xml->getBoolAttribute ("fifoMonitorsVisible", true))
+            nodeEditor->fifoDrawerButton->triggerClick();
     }
 }

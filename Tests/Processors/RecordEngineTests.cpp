@@ -55,6 +55,33 @@ CallOutBox* findOptionsPopup (RecordNode& node)
     return nullptr;
 }
 
+Button* findOptionsButton (RecordNode& node)
+{
+    auto* editor = node.getEditor();
+    return editor != nullptr ? findChild<Button> (*editor, "Engine options") : nullptr;
+}
+
+CallOutBox* openOptionsPopup (RecordNode& node)
+{
+    if (auto* button = findOptionsButton (node))
+    {
+        button->triggerClick();
+        MessageManager::getInstance()->runDispatchLoopUntil (20);
+    }
+    return findOptionsPopup (node);
+}
+
+class RecordNodeWithEditor : public RecordNode
+{
+public:
+    void initialize (bool signalChainIsLoading) override
+    {
+        // Match the GUI path: construct the editor before attaching input streams.
+        createEditor();
+        RecordNode::initialize (signalChainIsLoading);
+    }
+};
+
 class RecordEngineOptionsTests : public testing::Test
 {
 protected:
@@ -68,7 +95,7 @@ protected:
         manager->addParameter (new EngineParameter (EngineParameter::FLOAT, 11, "Float", 0.25, -1.0, 1.0));
         manager->addParameter (new EngineParameter (EngineParameter::STR, 19, "Identifier", "default"));
         manager->addParameter (new EngineParameter (EngineParameter::MULTI, 23, "Choice index", 0));
-        node = tester->createProcessor<RecordNode> (Plugin::Processor::RECORD_NODE);
+        node = tester->createProcessor<RecordNodeWithEditor> (Plugin::Processor::RECORD_NODE);
     }
 
     RecordEngineManager* binaryManager()
@@ -162,8 +189,7 @@ TEST_F (RecordEngineOptionsTests, ParameterValuesRoundTripWithNodeSettings)
 
 TEST_F (RecordEngineOptionsTests, PopupCommitsPendingTextBeforeSavingAndClosesForAcquisition)
 {
-    node->showEngineOptions();
-    auto* popup = findOptionsPopup (*node);
+    auto* popup = openOptionsPopup (*node);
     ASSERT_NE (popup, nullptr);
     auto* text = findChild<Label> (*popup, parameter (*node, 19)->getKey());
     ASSERT_NE (text, nullptr);
@@ -177,37 +203,33 @@ TEST_F (RecordEngineOptionsTests, PopupCommitsPendingTextBeforeSavingAndClosesFo
 
     tester->startAcquisition (false);
     EXPECT_EQ (findOptionsPopup (*node), nullptr);
-    node->showEngineOptions();
-    EXPECT_EQ (findOptionsPopup (*node), nullptr);
+    EXPECT_FALSE (findOptionsButton (*node)->isEnabled());
     tester->stopAcquisition();
+    EXPECT_TRUE (findOptionsButton (*node)->isEnabled());
 }
 
-TEST_F (RecordEngineOptionsTests, DeletingNodeReleasesPopupBeforeAsyncDismissal)
+TEST_F (RecordEngineOptionsTests, DestroyingEditorReleasesPopupWhileNodeRemains)
 {
-    auto temporary = std::make_unique<RecordNode>();
-    temporary->setNodeId (999);
-    temporary->setHeadlessMode (true);
-    temporary->registerParameters();
-    temporary->showEngineOptions();
-    auto* popup = findOptionsPopup (*temporary);
+    auto* popup = openOptionsPopup (*node);
     ASSERT_NE (popup, nullptr);
-    auto* text = findChild<Label> (*popup, parameter (*temporary, 19)->getKey());
+    auto* text = findChild<Label> (*popup, parameter (*node, 19)->getKey());
     ASSERT_NE (text, nullptr);
     text->showEditor();
     ASSERT_NE (text->getCurrentTextEditor(), nullptr);
-    text->getCurrentTextEditor()->setText ("pending on node deletion");
+    text->getCurrentTextEditor()->setText ("pending on editor deletion");
     Component::SafePointer<CallOutBox> previous = popup;
-    temporary.reset();
+    node->editor.reset();
+    EXPECT_EQ (findOptionsPopup (*node), nullptr);
     const auto deadline = Time::getMillisecondCounterHiRes() + 2000.0;
     while (previous != nullptr && Time::getMillisecondCounterHiRes() < deadline)
         MessageManager::getInstance()->runDispatchLoopUntil (10);
     EXPECT_EQ (previous.getComponent(), nullptr);
+    EXPECT_EQ (parameter (*node, 19)->getValue().toString(), "default");
 }
 
 TEST_F (RecordEngineOptionsTests, PopupScrollsOnlyWhenEditorsExceedScreenHeight)
 {
-    node->showEngineOptions();
-    auto* popup = findOptionsPopup (*node);
+    auto* popup = openOptionsPopup (*node);
     ASSERT_NE (popup, nullptr);
     auto* viewport = findChild<Viewport> (*popup);
     ASSERT_NE (viewport, nullptr);
@@ -219,13 +241,12 @@ TEST_F (RecordEngineOptionsTests, PopupScrollsOnlyWhenEditorsExceedScreenHeight)
     ASSERT_GT (editor->getHeight(), 0);
     const auto screen = Desktop::getInstance().getDisplays().getPrimaryDisplay()->userArea;
     const int extraParameters = screen.getHeight() / editor->getHeight() + 1;
-    node->closeEngineOptions();
+    node->editor.reset();
 
     for (int i = 0; i < extraParameters; ++i)
         binaryManager()->addParameter (new EngineParameter (EngineParameter::STR, 100 + i, "Metadata " + String (i), ""));
-    auto* second = tester->createProcessor<RecordNode> (Plugin::Processor::RECORD_NODE);
-    second->showEngineOptions();
-    popup = findOptionsPopup (*second);
+    auto* second = tester->createProcessor<RecordNodeWithEditor> (Plugin::Processor::RECORD_NODE);
+    popup = openOptionsPopup (*second);
     ASSERT_NE (popup, nullptr);
     viewport = findChild<Viewport> (*popup);
     ASSERT_NE (viewport, nullptr);
@@ -234,5 +255,4 @@ TEST_F (RecordEngineOptionsTests, PopupScrollsOnlyWhenEditorsExceedScreenHeight)
     EXPECT_GT (viewport->getViewedComponent()->getHeight(), viewport->getHeight());
     EXPECT_TRUE (viewport->getVerticalScrollBar().isVisible());
     EXPECT_FALSE (viewport->getHorizontalScrollBar().isVisible());
-    second->closeEngineOptions();
 }

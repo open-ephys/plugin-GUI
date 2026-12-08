@@ -327,7 +327,7 @@ public:
     RecordNodeEditor (RecordNode* parentNode);
 
     /** Destructor*/
-    virtual ~RecordNodeEditor() {}
+    ~RecordNodeEditor() override;
 
     /** Hides FIFO monitors when the editor is collapsed*/
     void collapsedStateChanged() override;
@@ -347,6 +347,16 @@ public:
     /** Updates settings based on Record Node state*/
     void updateSettings() override;
     void updateEngineOptions();
+
+    /** Applies pending popup edits before processor parameters are saved. */
+    void commitEngineOptions();
+
+    /** Commits edits and closes the popup. */
+    void closeEngineOptions();
+
+    /** Closes the popup without applying pending edits. */
+    void dismissEngineOptions();
+
     void startAcquisition() override;
     void stopAcquisition() override;
 
@@ -371,8 +381,12 @@ public:
     std::unique_ptr<FifoDrawerButton> fifoDrawerButton;
 
 private:
+    void showEngineOptions();
+
     RecordNode* recordNode;
     std::unique_ptr<Button> engineOptionsButton;
+    Component::SafePointer<CallOutBox> engineOptionsPopup;
+    Component::SafePointer<Viewport> engineOptionsViewport;
 
     OwnedArray<Label> streamLabels;
     std::vector<ParameterEditor*> streamMonitors;

@@ -22,6 +22,7 @@
 */
 
 #include "RecordNodeEditor.h"
+#include "../../AccessClass.h"
 #include "../../CoreServices.h"
 #include "RecordNode.h"
 #include "../Parameter/ParameterEditorOwner.h"
@@ -154,49 +155,46 @@ public:
 };
 }
 
-void RecordNode::showEngineOptions (Component* anchor)
+void RecordNodeEditor::showEngineOptions()
 {
-    if (CoreServices::getAcquisitionStatus() || recordThread->isThreadRunning())
+    if (CoreServices::getAcquisitionStatus() || recordNode->recordThread->isThreadRunning())
     {
         CoreServices::sendStatusMessage ("Cannot configure recording engine options during acquisition.");
         return;
     }
-    if (getEngineParameters().isEmpty())
+    const auto parameters = recordNode->getEngineParameters();
+    if (parameters.isEmpty())
     {
         CoreServices::sendStatusMessage ("The selected recording engine has no options.");
         return;
     }
     closeEngineOptions();
-    if (anchor == nullptr)
-        anchor = editor.get();
-    const auto area = anchor != nullptr
-                          ? anchor->getScreenBounds()
-                          : Desktop::getInstance().getDisplays().getPrimaryDisplay()->userArea.withSizeKeepingCentre (1, 1);
-    auto content = std::make_unique<EngineOptionsViewport> (getEngineParameters());
+    const auto area = engineOptionsButton->getScreenBounds();
+    auto content = std::make_unique<EngineOptionsViewport> (parameters);
     engineOptionsViewport = content.get();
     auto& popup = CallOutBox::launchAsynchronously (std::move (content), area, nullptr);
     const auto screen = Desktop::getInstance().getDisplays().getDisplayForRect (area)->userArea;
     const int border = popup.getBorderSize() * 2;
     engineOptionsViewport->setSize (jmin (engineOptionsViewport->getWidth(), jmax (1, screen.getWidth() - border)),
                                    jmin (engineOptionsViewport->getHeight(), jmax (1, screen.getHeight() - border)));
-    popup.setName ("Record Node " + String (getNodeId()) + " - " + getEngineId() + " options");
+    popup.setName ("Record Node " + String (recordNode->getNodeId()) + " - " + recordNode->getEngineId() + " options");
     popup.setDismissalMouseClicksAreAlwaysConsumed (true);
     engineOptionsPopup = &popup;
 }
 
-void RecordNode::commitEngineOptions()
+void RecordNodeEditor::commitEngineOptions()
 {
     if (engineOptionsViewport != nullptr)
         commitEngineEditors (*engineOptionsViewport);
 }
 
-void RecordNode::closeEngineOptions()
+void RecordNodeEditor::closeEngineOptions()
 {
     commitEngineOptions();
     dismissEngineOptions();
 }
 
-void RecordNode::dismissEngineOptions()
+void RecordNodeEditor::dismissEngineOptions()
 {
     // Release parameter editors before a node is deleted or its settings are restored.
     if (engineOptionsViewport != nullptr)
@@ -799,6 +797,11 @@ RecordNodeEditor::RecordNodeEditor (RecordNode* parentNode)
     fifoDrawerButton->triggerClick();
 }
 
+RecordNodeEditor::~RecordNodeEditor()
+{
+    dismissEngineOptions();
+}
+
 void RecordNodeEditor::timerCallback()
 {
     fifoDrawerButton->triggerClick();
@@ -898,7 +901,6 @@ void RecordNodeEditor::updateEngineOptions()
 
 void RecordNodeEditor::startAcquisition()
 {
-    recordNode->closeEngineOptions();
     engineOptionsButton->setEnabled (false);
 }
 
@@ -915,7 +917,7 @@ void RecordNodeEditor::buttonClicked (Button* button)
     }
     else if (button == engineOptionsButton.get())
     {
-        recordNode->showEngineOptions (button);
+        showEngineOptions();
     }
 }
 
@@ -974,7 +976,8 @@ void RecordNodeEditor::showFifoMonitors (bool show)
     for (auto monitor : syncMonitors)
         monitor->setVisible (show);
 
-    CoreServices::highlightEditor (this);
+    if (AccessClass::getEditorViewport() != nullptr)
+        CoreServices::highlightEditor (this);
     deselect();
 }
 
