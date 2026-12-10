@@ -569,14 +569,17 @@ void RecordNode::registerEngineParameters()
     }
 }
 
-Array<Parameter*> RecordNode::getEngineParameters()
+Array<RecordNode::EngineOption> RecordNode::getEngineParameters()
 {
-    Array<Parameter*> result;
+    Array<EngineOption> result;
     for (auto* manager : availableEngines)
         if (manager->getID().equalsIgnoreCase (getEngineId()))
             for (int i = 0; i < manager->getNumParameters(); ++i)
-                if (auto* parameter = getParameter (getEngineParameterName (manager->getID(), manager->getParameter (i).id)))
-                    result.add (parameter);
+            {
+                const int id = manager->getParameter (i).id;
+                if (auto* parameter = getParameter (getEngineParameterName (manager->getID(), id)))
+                    result.add ({ id, parameter });
+            }
     return result;
 }
 

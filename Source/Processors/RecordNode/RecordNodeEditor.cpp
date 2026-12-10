@@ -76,10 +76,17 @@ void commitEngineEditors (Component& component)
 class EngineOptionsContent : public Component, public ParameterEditorOwner
 {
 public:
-    explicit EngineOptionsContent (const Array<Parameter*>& parameters)
+    explicit EngineOptionsContent (const Array<RecordNode::EngineOption>& options)
         : ParameterEditorOwner (this)
     {
-        for (auto* parameter : parameters)
+        for (auto* heading : { &idHeading, &parameterHeading, &valueHeading })
+        {
+            heading->setFont (FontOptions ("Inter", "Semi Bold", 14.0f));
+            heading->setColour (Label::textColourId, findColour (ThemeColours::controlPanelText));
+            addAndMakeVisible (heading);
+        }
+        const Font labelFont = FontOptions ("Inter", "Regular", 14.0f);
+        for (const auto& [id, parameter] : options)
         {
             ParameterEditor* editor;
             if (parameter->getType() == Parameter::BOOLEAN_PARAM)
@@ -87,27 +94,49 @@ public:
             else
                 editor = new TextBoxParameterEditor (parameter);
             editor->setLayout (ParameterEditor::Layout::nameOnLeft);
-            editor->getLabel()->setFont (FontOptions ("Inter", "Regular", 14.0f));
-            editor->getLabel()->setBorderSize (BorderSize<int>());
-            editor->getLabel()->setTooltip (parameter->getDescription());
+            auto* label = editor->getLabel();
+            label->setFont (labelFont);
+            label->setTooltip (parameter->getDescription());
+            preferredParameterWidth = jmax (preferredParameterWidth, GlyphArrangement::getStringWidthInt (labelFont, label->getText()) + 2);
+
+            const String idText (id);
+            auto* idLabel = idLabels.add (new Label ("Parameter ID", idText));
+            idLabel->setFont (labelFont);
+            editor->addAndMakeVisible (idLabel);
+            preferredIdWidth = jmax (preferredIdWidth, GlyphArrangement::getStringWidthInt (labelFont, idText) + 2);
+
             if (parameter->getType() == Parameter::STRING_PARAM)
                 static_cast<Label*> (editor->getEditor())->setJustificationType (Justification::centredLeft);
             addParameterEditor (editor, 0, 0);
         }
-        setSize (360, padding * 2 + parameters.size() * rowHeight + jmax (0, parameters.size() - 1) * rowGap);
+        setSize (padding * 2 + preferredIdWidth + preferredParameterWidth + preferredValueWidth + columnGap * 2,
+                 padding * 2 + rowHeight + headerGap + options.size() * rowHeight + jmax (0, options.size() - 1) * rowGap);
     }
 
     void resized() override
     {
-        int y = padding;
-        const int width = jmax (1, getWidth() - padding * 2);
-        const int labelWidth = jmax (1, (width - columnGap) / 2);
-        const int controlX = labelWidth + columnGap;
-        const int availableControlWidth = jmax (1, width - controlX);
-        for (auto* editor : getParameterEditors())
+        const int width = jmax (0, getWidth() - padding * 2);
+        const int gap = jmin (columnGap, width / 6);
+        const int idWidth = jmin (preferredIdWidth, width / 3);
+        const int labelX = idWidth + gap;
+        const int availableColumnWidth = width - idWidth - gap * 2;
+        const int labelWidth = jmin (preferredParameterWidth,
+                                    availableColumnWidth - jmin (preferredValueWidth, availableColumnWidth / 2));
+        const int controlX = labelX + labelWidth + gap;
+        const int availableControlWidth = width - controlX;
+
+        idHeading.setBounds (padding, padding, idWidth, rowHeight);
+        parameterHeading.setBounds (padding + labelX, padding, labelWidth, rowHeight);
+        valueHeading.setBounds (padding + controlX, padding, availableControlWidth, rowHeight);
+
+        int y = padding + rowHeight + headerGap;
+        const auto editors = getParameterEditors();
+        for (int i = 0; i < editors.size(); ++i)
         {
+            auto* editor = editors[i];
             editor->setBounds (padding, y, width, rowHeight);
-            editor->getLabel()->setBounds (0, 0, labelWidth, rowHeight);
+            idLabels[i]->setBounds (0, 0, idWidth, rowHeight);
+            editor->getLabel()->setBounds (labelX, 0, labelWidth, rowHeight);
             editor->getLabel()->setJustificationType (Justification::centredLeft);
             const int controlWidth = dynamic_cast<ToggleParameterEditor*> (editor) != nullptr ? jmin (64, availableControlWidth) : availableControlWidth;
             editor->getEditor()->setBounds (controlX, 0, controlWidth, rowHeight);
@@ -127,16 +156,25 @@ public:
 private:
     static constexpr int padding = 12;
     static constexpr int rowHeight = 24;
-    static constexpr int rowGap = 20;
+    static constexpr int headerGap = 10;
+    static constexpr int rowGap = 16;
     static constexpr int columnGap = 12;
+    static constexpr int preferredValueWidth = 162;
+
+    Label idHeading { "ID heading", "ID" };
+    Label parameterHeading { "Parameter heading", "Parameter" };
+    Label valueHeading { "Value heading", "Value" };
+    OwnedArray<Label> idLabels;
+    int preferredIdWidth = 28;
+    int preferredParameterWidth = preferredValueWidth;
 };
 
 class EngineOptionsViewport : public Viewport
 {
 public:
-    explicit EngineOptionsViewport (const Array<Parameter*>& parameters)
+    explicit EngineOptionsViewport (const Array<RecordNode::EngineOption>& options)
     {
-        auto content = std::make_unique<EngineOptionsContent> (parameters);
+        auto content = std::make_unique<EngineOptionsContent> (options);
         setScrollBarsShown (true, false);
         setSize (content->getWidth(), content->getHeight());
         setViewedComponent (content.release(), true);
@@ -162,21 +200,23 @@ void RecordNodeEditor::showEngineOptions()
         CoreServices::sendStatusMessage ("Cannot configure recording engine options during acquisition.");
         return;
     }
-    const auto parameters = recordNode->getEngineParameters();
-    if (parameters.isEmpty())
+    const auto options = recordNode->getEngineParameters();
+    if (options.isEmpty())
     {
         CoreServices::sendStatusMessage ("The selected recording engine has no options.");
         return;
     }
     closeEngineOptions();
     const auto area = engineOptionsButton->getScreenBounds();
-    auto content = std::make_unique<EngineOptionsViewport> (parameters);
+    auto content = std::make_unique<EngineOptionsViewport> (options);
     engineOptionsViewport = content.get();
     auto& popup = CallOutBox::launchAsynchronously (std::move (content), area, nullptr);
     const auto screen = Desktop::getInstance().getDisplays().getDisplayForRect (area)->userArea;
     const int border = popup.getBorderSize() * 2;
-    engineOptionsViewport->setSize (jmin (engineOptionsViewport->getWidth(), jmax (1, screen.getWidth() - border)),
-                                   jmin (engineOptionsViewport->getHeight(), jmax (1, screen.getHeight() - border)));
+    const int height = jmin (engineOptionsViewport->getHeight(), jmax (1, screen.getHeight() - border));
+    const int scrollbarWidth = height < engineOptionsViewport->getHeight() ? engineOptionsViewport->getScrollBarThickness() : 0;
+    engineOptionsViewport->setSize (jmin (engineOptionsViewport->getWidth() + scrollbarWidth, jmax (1, screen.getWidth() - border)),
+                                   height);
     popup.setName ("Record Node " + String (recordNode->getNodeId()) + " - " + recordNode->getEngineId() + " options");
     popup.setDismissalMouseClicksAreAlwaysConsumed (true);
     engineOptionsPopup = &popup;

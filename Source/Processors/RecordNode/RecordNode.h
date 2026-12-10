@@ -167,8 +167,14 @@ public:
     /** Sets the engine ID for this record node */
     void setEngine (String engineId);
 
+    struct EngineOption
+    {
+        int id;
+        Parameter* parameter;
+    };
+
     static String getEngineParameterName (const String& engineId, int parameterId);
-    Array<Parameter*> getEngineParameters();
+    Array<EngineOption> getEngineParameters();
 
     /** Turns event recording on or off*/
     void setRecordEvents (bool);
