@@ -28,6 +28,7 @@
 #include <UIUtilitiesHeaders.h>
 
 #include <array>
+#include <atomic>
 #include <vector>
 
 #include "LfpDisplayClasses.h"
@@ -150,8 +151,8 @@ public:
     /** Sets whether channel labels should show names, numbers, or depth values */
     void setChannelLabelDisplayMode (ChannelLabelDisplayMode);
 
-    /** Sets the latest ttl word value */
-    void setTTLWord (String word);
+    /** Publishes a nonzero TTL word from the processing thread for display. */
+    void setTTLWord (uint64 word) noexcept;
 
     /** Sets the state of the pause button and can enable / disable some options */
     void setPausedState (bool isPaused);
@@ -198,7 +199,7 @@ private:
 
     Colour labelColour;
 
-    String ttlWordString;
+    std::atomic<uint64> ttlWord { 0 };
     ChannelLabelDisplayMode channelLabelDisplayMode;
 
     // Main options

@@ -52,7 +52,6 @@ LfpDisplayOptions::LfpDisplayOptions (LfpDisplayCanvas* canvas_, LfpDisplaySplit
       selectedChannelType (ContinuousChannel::Type::ELECTRODE),
       labelColour (100, 100, 100),
       medianOffsetOnForSpikeRaster (false),
-      ttlWordString ("NONE"),
       channelLabelDisplayMode (ChannelLabelDisplayMode::Name),
       channelNameButton (nullptr),
       channelNumberButton (nullptr),
@@ -616,7 +615,8 @@ LfpDisplayOptions::LfpDisplayOptions (LfpDisplayCanvas* canvas_, LfpDisplaySplit
 
 void LfpDisplayOptions::timerCallback()
 {
-    ttlWordLabel->setText (ttlWordString, dontSendNotification);
+    const auto word = ttlWord.load (std::memory_order_relaxed);
+    ttlWordLabel->setText (word != 0 ? String (word) : String ("NONE"), dontSendNotification);
 }
 
 void LfpDisplayOptions::resized()
@@ -1099,9 +1099,10 @@ void LfpDisplayOptions::setChannelLabelDisplayMode (ChannelLabelDisplayMode mode
     lfpDisplay->resized();
 }
 
-void LfpDisplayOptions::setTTLWord (String word)
+void LfpDisplayOptions::setTTLWord (uint64 word) noexcept
 {
-    ttlWordString = word;
+    if (word != 0)
+        ttlWord.store (word, std::memory_order_relaxed);
 }
 
 void LfpDisplayOptions::buttonClicked (Button* b)

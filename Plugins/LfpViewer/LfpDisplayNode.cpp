@@ -303,13 +303,12 @@ void LfpDisplayNode::handleTTLEvent (TTLEventPtr event)
         displayBufferMap[eventStreamId]->addEvent (eventTime, eventChannel, eventId, getNumSamplesInBlock (eventStreamId));
     }
 
+    const auto word = event->getWord();
+
     for (auto display : splitDisplays)
     {
         if (display->selectedStreamId == eventStreamId)
-        {
-            if (event->getWord() != 0)
-                display->options->setTTLWord (String (event->getWord()));
-        }
+            display->options->setTTLWord (word);
     }
 }
 
