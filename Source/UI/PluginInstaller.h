@@ -92,6 +92,7 @@ struct SelectedPluginInfo
     StringArray dependencies;
     StringArray dependencyVersions;
     String docURL;
+    int downloadCount = -1;
     bool hasUpdate = false;
 };
 
@@ -177,7 +178,8 @@ public:
         installedVersionColumn,
         versionSelectorColumn,
         installColumn,
-        uninstallColumn
+        uninstallColumn,
+        downloadCountColumn
     };
 
     PluginListBoxComponent();

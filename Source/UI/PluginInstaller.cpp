@@ -337,6 +337,9 @@ SelectedPluginInfo createSelectedPluginInfo (const var& entry,
     pluginInfo.lastUpdated = updated.upToFirstOccurrenceOf ("T", false, false);
     pluginInfo.description = entry.getProperty ("desc", {}).toString();
     pluginInfo.docURL = entry.getProperty ("docs", {}).toString();
+    const auto downloadCountProp = entry.getProperty ("download_count", {});
+    if (! downloadCountProp.isVoid())
+        pluginInfo.downloadCount = static_cast<int> (downloadCountProp);
     pluginInfo.stableVersions = getCompatibleVersions (entry.getProperty ("versions", {}));
     sortPluginVersions (pluginInfo.stableVersions);
     pluginInfo.prereleaseVersions = getCompatibleVersions (entry.getProperty ("prerelease_versions", {}));
@@ -425,7 +428,7 @@ PluginInstaller::PluginInstaller (bool loadComponents)
 
     if (loadComponents)
     {
-        setSize (1180, 640);
+        setSize (1240, 640);
 
         if (auto window = getActiveTopLevelWindow())
             setCentrePosition (window->getScreenBounds().getCentre());
@@ -438,7 +441,7 @@ PluginInstaller::PluginInstaller (bool loadComponents)
         setContentOwned (new PluginInstallerComponent(), false);
         setVisible (true);
         setResizable (true, false); // useBottomCornerRisizer -- doesn't work very well
-        setResizeLimits (1180, 640, 8192, 5120);
+        setResizeLimits (1240, 640, 8192, 5120);
 
 #ifdef __APPLE__
         File iconDir = File::getSpecialLocation (File::currentApplicationFile).getChildFile ("Contents/Resources");
@@ -711,6 +714,18 @@ namespace
 String getDependenciesText (const SelectedPluginInfo& pluginInfo)
 {
     return pluginInfo.dependencies.isEmpty() ? "None" : pluginInfo.dependencies.joinIntoString (", ");
+}
+
+String formatDownloadCount (int downloadCount)
+{
+    if (downloadCount < 0)
+        return {};
+
+    if (downloadCount < 1000)
+        return String (downloadCount);
+
+    const auto roundedHundredths = (static_cast<int64> (downloadCount) + 9) / 10;
+    return String (roundedHundredths / 100) + "." + String (roundedHundredths % 100).paddedLeft ('0', 2) + "k";
 }
 
 String getSelectedVersionOrFallback (const SelectedPluginInfo& pluginInfo)
@@ -1275,6 +1290,7 @@ PluginListBoxComponent::PluginListBoxComponent()
     header.addColumn ("Version", versionSelectorColumn, defaultVersionColumnWidth, defaultVersionColumnWidth, 180, regularColumnFlags);
     header.addColumn ("Action", installColumn, 60, 60, 60, TableHeaderComponent::visible);
     header.addColumn ("Delete", uninstallColumn, 60, 60, 60, TableHeaderComponent::visible);
+    header.addColumn ("DLs", downloadCountColumn, 60, 60, 60, TableHeaderComponent::visible);
     header.setSortColumnId (displayNameColumn, true);
 
     tableDropShadower = std::make_unique<DropShadower> (DropShadow (Colours::black.withAlpha (0.5f), 6, { 2, 2 }));
@@ -1375,6 +1391,10 @@ void PluginListBoxComponent::paintCell (Graphics& g,
 
         case installedVersionColumn:
             text = pluginInfo->installedVersion.isEmpty() ? "No" : getDisplayVersion (pluginInfo->installedVersion);
+            break;
+
+        case downloadCountColumn:
+            text = formatDownloadCount (pluginInfo->downloadCount);
             break;
 
         default:
