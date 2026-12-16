@@ -229,6 +229,7 @@ void BinaryRecording::openFiles (File rootFolder, int experimentNumber, int reco
         jsonChannel->setProperty ("identifier", chan->getIdentifier());
         jsonChannel->setProperty ("sample_rate", chan->getSampleRate());
         jsonChannel->setProperty ("type", jsonTypeValue (type.getType()));
+        jsonChannel->setProperty ("num_lines", chan->getMaxTTLBits());
         jsonChannel->setProperty ("source_processor", chan->getSourceNodeName());
         jsonChannel->setProperty ("stream_name", chan->getStreamName());
 
