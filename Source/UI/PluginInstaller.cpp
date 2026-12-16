@@ -44,6 +44,8 @@ static inline File getSharedDirectory();
 
 namespace
 {
+constexpr int defaultVersionColumnWidth = 80;
+constexpr int prereleaseVersionColumnWidth = 120;
 constexpr auto pluginGatewayUrl = "https://open-ephys-plugin-gateway.herokuapp.com/";
 
 fs::path getFilesystemPath (const File& file)
@@ -68,6 +70,150 @@ struct PluginCatalog
     HashMap<String, String> dependencyVersions;
 };
 
+String getDisplayVersion (const String& version)
+{
+    if (version.containsIgnoreCase ("-API"))
+        return version.upToLastOccurrenceOf ("-API", false, true);
+
+    return version;
+}
+
+struct ParsedPluginVersion
+{
+    Array<int64> coreNumbers;
+    StringArray prereleaseIdentifiers;
+
+    bool isPrerelease() const { return ! prereleaseIdentifiers.isEmpty(); }
+};
+
+void appendPrereleaseIdentifiers (const String& prereleasePart, StringArray& identifiers)
+{
+    for (const auto& rawToken : StringArray::fromTokens (prereleasePart, ".-_", ""))
+    {
+        int i = 0;
+        while (i < rawToken.length())
+        {
+            const auto isDigit = CharacterFunctions::isDigit (rawToken[i]);
+            const auto start = i;
+
+            while (i < rawToken.length() && CharacterFunctions::isDigit (rawToken[i]) == isDigit)
+                ++i;
+
+            identifiers.add (rawToken.substring (start, i).toLowerCase());
+        }
+    }
+}
+
+ParsedPluginVersion parsePluginVersion (const String& version)
+{
+    ParsedPluginVersion parsed;
+    const auto displayVersion = getDisplayVersion (version).trim();
+
+    int splitIndex = 0;
+    while (splitIndex < displayVersion.length())
+    {
+        const auto c = displayVersion[splitIndex];
+        if (CharacterFunctions::isDigit (c))
+        {
+            ++splitIndex;
+        }
+        else if (c == '.' && splitIndex + 1 < displayVersion.length()
+                 && CharacterFunctions::isDigit (displayVersion[splitIndex + 1]))
+        {
+            ++splitIndex;
+        }
+        else
+        {
+            break;
+        }
+    }
+
+    const auto corePart = displayVersion.substring (0, splitIndex);
+    const auto prereleasePart = displayVersion.substring (splitIndex);
+
+    for (const auto& token : StringArray::fromTokens (corePart, ".", ""))
+        parsed.coreNumbers.add (token.getLargeIntValue());
+
+    if (prereleasePart.isNotEmpty())
+        appendPrereleaseIdentifiers (prereleasePart, parsed.prereleaseIdentifiers);
+
+    return parsed;
+}
+
+bool isNumericIdentifier (const String& identifier)
+{
+    return identifier.isNotEmpty() && identifier.containsOnly ("0123456789");
+}
+
+int getPrereleaseStageRank (const String& identifier)
+{
+    const auto lower = identifier.toLowerCase();
+
+    if (lower == "dev")
+        return 0;
+    if (lower == "alpha")
+        return 1;
+    if (lower == "beta")
+        return 2;
+    if (lower == "rc")
+        return 3;
+
+    return 4;
+}
+
+int comparePrereleaseIdentifier (const String& lhs, const String& rhs)
+{
+    const auto lhsNumeric = isNumericIdentifier (lhs);
+    const auto rhsNumeric = isNumericIdentifier (rhs);
+
+    if (lhsNumeric && rhsNumeric)
+    {
+        const auto lhsVal = lhs.getLargeIntValue();
+        const auto rhsVal = rhs.getLargeIntValue();
+        return lhsVal < rhsVal ? -1 : (lhsVal > rhsVal ? 1 : 0);
+    }
+
+    if (lhsNumeric != rhsNumeric)
+        return lhsNumeric ? -1 : 1;
+
+    const auto lhsRank = getPrereleaseStageRank (lhs);
+    const auto rhsRank = getPrereleaseStageRank (rhs);
+
+    if (lhsRank != rhsRank)
+        return lhsRank < rhsRank ? -1 : 1;
+
+    const auto naturalCmp = lhs.compareNatural (rhs, false);
+    return naturalCmp < 0 ? -1 : (naturalCmp > 0 ? 1 : 0);
+}
+
+void sortPluginVersions (StringArray& versions)
+{
+    std::sort (versions.begin(),
+               versions.end(),
+               [] (const String& lhs, const String& rhs)
+               {
+                   const auto cmp = PluginInstaller::comparePluginVersions (lhs, rhs);
+                   if (cmp != 0)
+                       return cmp < 0;
+
+                   return lhs.compareIgnoreCase (rhs) < 0;
+               });
+}
+
+StringArray mergePluginVersions (const StringArray& stableVersions, const StringArray& prereleaseVersions)
+{
+    StringArray merged;
+
+    for (const auto& version : stableVersions)
+        merged.addIfNotAlreadyThere (version, true);
+
+    for (const auto& version : prereleaseVersions)
+        merged.addIfNotAlreadyThere (version, true);
+
+    sortPluginVersions (merged);
+    return merged;
+}
+
 StringArray getCompatibleVersions (const var& versions)
 {
     StringArray compatibleVersions;
@@ -77,10 +223,10 @@ StringArray getCompatibleVersions (const var& versions)
         for (const auto& value : *allVersions)
         {
             const auto version = value.toString();
-            const auto apiVer = version.fromLastOccurrenceOf ("API", false, false);
+            const auto apiVer = version.fromLastOccurrenceOf ("-API", false, true);
 
             if (apiVer.equalsIgnoreCase (String (PLUGIN_API_VER)))
-                compatibleVersions.add (version);
+                compatibleVersions.addIfNotAlreadyThere (version, true);
         }
     }
 
@@ -94,21 +240,8 @@ String getLatestCompatibleVersion (const var& versions)
     if (compatibleVersions.isEmpty())
         return {};
 
-    compatibleVersions.sort (true);
+    sortPluginVersions (compatibleVersions);
     return compatibleVersions[compatibleVersions.size() - 1];
-}
-
-String getLatestCompatibleVersionOrDefault (const var& versions)
-{
-    if (const auto latest = getLatestCompatibleVersion (versions); latest.isNotEmpty())
-        return latest;
-
-    return "0.0.0-API" + String (PLUGIN_API_VER);
-}
-
-String getDisplayVersion (const String& version)
-{
-    return version.upToFirstOccurrenceOf ("-API", false, false);
 }
 
 bool parseGatewayCatalog (PluginCatalog& catalog, String& errorMessage)
@@ -191,7 +324,8 @@ int findPluginIndexByProperty (const var& pluginData, const Identifier& property
 
 SelectedPluginInfo createSelectedPluginInfo (const var& entry,
                                              const InstalledPluginState& installedState,
-                                             const HashMap<String, String>& dependencyVersions)
+                                             const HashMap<String, String>& dependencyVersions,
+                                             bool showPrereleases)
 {
     SelectedPluginInfo pluginInfo;
     pluginInfo.pluginName = entry.getProperty ("name", {}).toString();
@@ -203,8 +337,13 @@ SelectedPluginInfo createSelectedPluginInfo (const var& entry,
     pluginInfo.lastUpdated = updated.upToFirstOccurrenceOf ("T", false, false);
     pluginInfo.description = entry.getProperty ("desc", {}).toString();
     pluginInfo.docURL = entry.getProperty ("docs", {}).toString();
-    pluginInfo.versions = getCompatibleVersions (entry.getProperty ("versions", {}));
-    pluginInfo.versions.sort (true);
+    pluginInfo.stableVersions = getCompatibleVersions (entry.getProperty ("versions", {}));
+    sortPluginVersions (pluginInfo.stableVersions);
+    pluginInfo.prereleaseVersions = getCompatibleVersions (entry.getProperty ("prerelease_versions", {}));
+    sortPluginVersions (pluginInfo.prereleaseVersions);
+    pluginInfo.versions = showPrereleases
+                              ? mergePluginVersions (pluginInfo.stableVersions, pluginInfo.prereleaseVersions)
+                              : pluginInfo.stableVersions;
     pluginInfo.selectedVersion = {};
     pluginInfo.latestVersion = {};
 
@@ -233,9 +372,6 @@ SelectedPluginInfo createSelectedPluginInfo (const var& entry,
 
     if (pluginInfo.selectedVersion.isEmpty() && ! pluginInfo.versions.isEmpty())
         pluginInfo.selectedVersion = pluginInfo.versions[pluginInfo.versions.size() - 1];
-
-    if (pluginInfo.selectedVersion.isEmpty())
-        pluginInfo.selectedVersion = pluginInfo.installedVersion;
 
     return pluginInfo;
 }
@@ -375,6 +511,45 @@ void PluginInstaller::createXmlFile()
     }
 }
 
+int PluginInstaller::comparePluginVersions (const String& lhs, const String& rhs)
+{
+    const auto parsedLhs = parsePluginVersion (lhs);
+    const auto parsedRhs = parsePluginVersion (rhs);
+
+    const auto numCoreParts = jmax (parsedLhs.coreNumbers.size(), parsedRhs.coreNumbers.size());
+
+    for (int i = 0; i < numCoreParts; ++i)
+    {
+        const auto lhsVal = i < parsedLhs.coreNumbers.size() ? parsedLhs.coreNumbers[i] : 0;
+        const auto rhsVal = i < parsedRhs.coreNumbers.size() ? parsedRhs.coreNumbers[i] : 0;
+
+        if (lhsVal != rhsVal)
+            return lhsVal < rhsVal ? -1 : 1;
+    }
+
+    if (! parsedLhs.isPrerelease() && ! parsedRhs.isPrerelease())
+        return 0;
+
+    if (parsedLhs.isPrerelease() != parsedRhs.isPrerelease())
+        return parsedLhs.isPrerelease() ? -1 : 1;
+
+    const auto numPrereleaseParts = jmin (parsedLhs.prereleaseIdentifiers.size(),
+                                          parsedRhs.prereleaseIdentifiers.size());
+
+    for (int i = 0; i < numPrereleaseParts; ++i)
+    {
+        const auto cmp = comparePrereleaseIdentifier (parsedLhs.prereleaseIdentifiers[i],
+                                                      parsedRhs.prereleaseIdentifiers[i]);
+        if (cmp != 0)
+            return cmp;
+    }
+
+    if (parsedLhs.prereleaseIdentifiers.size() != parsedRhs.prereleaseIdentifiers.size())
+        return parsedLhs.prereleaseIdentifiers.size() < parsedRhs.prereleaseIdentifiers.size() ? -1 : 1;
+
+    return 0;
+}
+
 int PluginInstaller::checkForPluginUpdates()
 {
     LOGD ("Checking for plugin updates...");
@@ -406,9 +581,9 @@ int PluginInstaller::checkForPluginUpdates()
             if (installedVersion.isEmpty())
                 continue;
 
-            const auto latestVersion = getLatestCompatibleVersionOrDefault (plugin.getProperty ("versions", {}));
+            const auto latestVersion = getLatestCompatibleVersion (plugin.getProperty ("versions", {}));
 
-            if (latestVersion.compareNatural (installedVersion) > 0)
+            if (latestVersion.isNotEmpty() && comparePluginVersions (latestVersion, installedVersion) > 0)
             {
                 updatablePlugins.add (pluginName);
                 LOGD ("Plugin update available: ", pluginName);
@@ -458,7 +633,11 @@ void PluginInstaller::installPluginAndDependency (const String& plugin, String v
     requiredPluginInfo.pluginName = selectedEntry.getProperty ("name", {}).toString();
     requiredPluginInfo.displayName = plugin;
     requiredPluginInfo.type = selectedEntry.getProperty ("type", {}).toString();
-    requiredPluginInfo.versions = getCompatibleVersions (selectedEntry.getProperty ("versions", {}));
+    requiredPluginInfo.stableVersions = getCompatibleVersions (selectedEntry.getProperty ("versions", {}));
+    sortPluginVersions (requiredPluginInfo.stableVersions);
+    requiredPluginInfo.prereleaseVersions = getCompatibleVersions (selectedEntry.getProperty ("prerelease_versions", {}));
+    sortPluginVersions (requiredPluginInfo.prereleaseVersions);
+    requiredPluginInfo.versions = requiredPluginInfo.stableVersions;
 
     requiredPluginInfo.dependencies.clear();
     requiredPluginInfo.dependencyVersions.clear();
@@ -494,14 +673,21 @@ void PluginInstaller::installPluginAndDependency (const String& plugin, String v
                                      true);
     }
 
+    const auto allCompatibleVersions = mergePluginVersions (requiredPluginInfo.stableVersions,
+                                                            requiredPluginInfo.prereleaseVersions);
+    const auto matchedVersionIndex = version.isNotEmpty() ? allCompatibleVersions.indexOf (version, true) : -1;
+
     // download the plugin
-    if (version.isEmpty() || ! requiredPluginInfo.versions.contains (version))
+    if (matchedVersionIndex >= 0)
     {
-        if (! requiredPluginInfo.versions.isEmpty())
+        version = allCompatibleVersions[matchedVersionIndex];
+    }
+    else
+    {
+        if (! requiredPluginInfo.stableVersions.isEmpty())
         {
             LOGC (plugin, " version ", version, " not found! Installing the latest version");
-            requiredPluginInfo.versions.sort (false);
-            version = requiredPluginInfo.versions[requiredPluginInfo.versions.size() - 1];
+            version = requiredPluginInfo.stableVersions[requiredPluginInfo.stableVersions.size() - 1];
         }
         else
         {
@@ -554,7 +740,7 @@ String getInstallActionLabel (const SelectedPluginInfo& pluginInfo)
     if (pluginInfo.installedVersion.isEmpty())
         return "Install";
 
-    const auto result = selectedVersion.compareNatural (pluginInfo.installedVersion);
+    const auto result = PluginInstaller::comparePluginVersions (selectedVersion, pluginInfo.installedVersion);
 
     if (result == 0)
         return "Installed";
@@ -800,11 +986,12 @@ public:
             versionMenu.addItem (getDisplayVersion (pluginInfo.versions[index]), index + 1);
 
         const auto selectedVersion = getSelectedVersionOrFallback (pluginInfo);
-        const auto selectedIndex = pluginInfo.versions.indexOf (selectedVersion);
+        const auto selectedIndex = pluginInfo.versions.indexOf (selectedVersion, true);
 
         if (selectedIndex >= 0)
             versionMenu.setSelectedId (selectedIndex + 1, dontSendNotification);
 
+        versionMenu.setTooltip (selectedIndex >= 0 ? getDisplayVersion (pluginInfo.versions[selectedIndex]) : String());
         versionMenu.setEnabled (! pluginInfo.versions.isEmpty());
     }
 
@@ -978,6 +1165,13 @@ PluginInstallerComponent::PluginInstallerComponent()
     otherType->addListener (this);
     addAndMakeVisible (otherType.get());
 
+    prereleaseButton = std::make_unique<ToggleButton>();
+    prereleaseButton->setButtonText ("Show prereleases");
+    prereleaseButton->setToggleState (false, dontSendNotification);
+    prereleaseButton->setTooltip ("Include pre-release plugin versions (alpha, beta, dev, rc)");
+    prereleaseButton->addListener (this);
+    addAndMakeVisible (prereleaseButton.get());
+
     pluginListAndInfo = std::make_unique<PluginListBoxComponent>();
     addAndMakeVisible (pluginListAndInfo.get());
     applyTableFilters();
@@ -990,12 +1184,13 @@ void PluginInstallerComponent::paint (Graphics& g)
     g.fillRect (10, 50, getWidth() - 20, 1);
 
     // Draw rounded rectangle around the filter buttons
-    juce::Rectangle<float> filtersArea (290.0f, 6.0f, 600.0f, 36.0f);
+    juce::Rectangle<float> filtersArea (290.0f, 6.0f, 780.0f, 36.0f);
     g.setColour (findColour (ThemeColours::componentBackground).withAlpha (0.5f));
     g.fillRoundedRectangle (filtersArea, 4.0f);
     g.setColour (findColour (ThemeColours::outline).withAlpha (0.75f));
     g.drawRoundedRectangle (filtersArea, 4.0f, 1.0f);
     g.fillRect (512.0f, 6.0f, 1.5f, 36.0f);
+    g.fillRect (888.0f, 6.0f, 1.5f, 36.0f);
 
     if (pluginListAndInfo != nullptr)
         g.drawRect (pluginListAndInfo->getBounds().toFloat().reduced (5.0f), 1.0f);
@@ -1015,6 +1210,8 @@ void PluginInstallerComponent::resized()
     filterType->setBounds (660, 12, 70, 24);
     sinkType->setBounds (735, 12, 65, 24);
     otherType->setBounds (805, 12, 75, 24);
+
+    prereleaseButton->setBounds (898, 12, 185, 24);
 
     updatesButton->setBounds (getWidth() - 44, 14, 20, 20);
 
@@ -1043,6 +1240,7 @@ void PluginInstallerComponent::applyTableFilters()
 {
     pluginListAndInfo->setSearchText (searchEditor->getText());
     pluginListAndInfo->setShowInstalledOnly (installedButton->getToggleState());
+    pluginListAndInfo->setShowPrereleases (prereleaseButton->getToggleState());
     pluginListAndInfo->setTypeFilters (sourceType->getToggleState(),
                                        filterType->getToggleState(),
                                        sinkType->getToggleState(),
@@ -1073,8 +1271,8 @@ PluginListBoxComponent::PluginListBoxComponent()
     header.addColumn ("Updated", updatedColumn, 100, 100, 100, TableHeaderComponent::visible);
     header.addColumn ("Description", descriptionColumn, 310, 180, -1, regularColumnFlags);
     header.addColumn ("Dependencies", dependenciesColumn, 120, 120, 120, TableHeaderComponent::appearsOnColumnMenu);
-    header.addColumn ("Installed", installedVersionColumn, 75, 75, 75, TableHeaderComponent::visible);
-    header.addColumn ("Version", versionSelectorColumn, 80, 80, 120, regularColumnFlags);
+    header.addColumn ("Installed", installedVersionColumn, 75, 75, -1, regularColumnFlags);
+    header.addColumn ("Version", versionSelectorColumn, defaultVersionColumnWidth, defaultVersionColumnWidth, 180, regularColumnFlags);
     header.addColumn ("Action", installColumn, 60, 60, 60, TableHeaderComponent::visible);
     header.addColumn ("Delete", uninstallColumn, 60, 60, 60, TableHeaderComponent::visible);
     header.setSortColumnId (displayNameColumn, true);
@@ -1137,7 +1335,11 @@ void PluginListBoxComponent::paintCell (Graphics& g,
 
         case typeColumn:
             text = pluginInfo->type;
-            break;
+            text = text.equalsIgnoreCase ("RecordEngine") ? "Record\nEngine" : text;
+            attributedStr.append (text, tableFont, findColour (ThemeColours::defaultText));
+            layout.createLayout (attributedStr, textBounds.getWidth());
+            layout.draw (g, textBounds.toFloat());
+            return;
 
         case developersColumn:
             text = pluginInfo->developers;
@@ -1295,6 +1497,9 @@ String PluginListBoxComponent::getCellTooltip (int rowNumber, int columnId)
         case dependenciesColumn:
             return getDependenciesText (*pluginInfo);
 
+        case installedVersionColumn:
+            return pluginInfo->installedVersion.isNotEmpty() ? getDisplayVersion (pluginInfo->installedVersion) : String();
+
         default:
             return {};
     }
@@ -1308,16 +1513,32 @@ void PluginListBoxComponent::sortOrderChanged (int newSortColumnId, bool /*isFor
 
 int PluginListBoxComponent::getColumnAutoSizeWidth (int columnId)
 {
-    if (columnId != displayNameColumn)
-        return 0;
+    if (columnId == displayNameColumn)
+    {
+        auto maxWidth = GlyphArrangement::getStringWidthInt (Font (nameFont), pluginTable->getHeader().getColumnName (displayNameColumn));
 
-    auto maxWidth = GlyphArrangement::getStringWidthInt (Font (nameFont), pluginTable->getHeader().getColumnName (displayNameColumn));
+        for (const auto& pluginInfo : allPlugins)
+            maxWidth = jmax (maxWidth,
+                             GlyphArrangement::getStringWidthInt (Font (nameFont), pluginInfo.displayName + "↗"));
 
-    for (const auto& pluginInfo : allPlugins)
-        maxWidth = jmax (maxWidth,
-                         GlyphArrangement::getStringWidthInt (Font (nameFont), pluginInfo.displayName + "↗"));
+        return maxWidth + 28;
+    }
 
-    return maxWidth + 28;
+    if (columnId == installedVersionColumn)
+    {
+        auto maxWidth = GlyphArrangement::getStringWidthInt (Font (tableFont), pluginTable->getHeader().getColumnName (installedVersionColumn));
+
+        for (const auto& pluginInfo : allPlugins)
+        {
+            if (pluginInfo.installedVersion.isNotEmpty())
+                maxWidth = jmax (maxWidth,
+                                 GlyphArrangement::getStringWidthInt (Font (tableFont), getDisplayVersion (pluginInfo.installedVersion)));
+        }
+
+        return maxWidth + 16;
+    }
+
+    return 0;
 }
 
 void PluginListBoxComponent::resized()
@@ -1337,6 +1558,23 @@ void PluginListBoxComponent::setShowInstalledOnly (bool shouldShowInstalledOnly)
     applyFilters();
 }
 
+void PluginListBoxComponent::setShowPrereleases (bool shouldShowPrereleases)
+{
+    if (showPrereleases == shouldShowPrereleases)
+        return;
+
+    showPrereleases = shouldShowPrereleases;
+    pluginTable->getHeader().setColumnWidth (versionSelectorColumn,
+                                             showPrereleases ? prereleaseVersionColumnWidth : defaultVersionColumnWidth);
+    pluginTable->getHeader().setColumnWidth (descriptionColumn,
+                                             showPrereleases ? 270 : 310);
+
+    for (auto& pluginInfo : allPlugins)
+        updateAvailableVersionsForPlugin (pluginInfo, true);
+
+    applyFilters();
+}
+
 void PluginListBoxComponent::setTypeFilters (bool shouldShowSources,
                                              bool shouldShowFilters,
                                              bool shouldShowSinks,
@@ -1347,6 +1585,26 @@ void PluginListBoxComponent::setTypeFilters (bool shouldShowSources,
     showSinks = shouldShowSinks;
     showOther = shouldShowOther;
     applyFilters();
+}
+
+void PluginListBoxComponent::updateAvailableVersionsForPlugin (SelectedPluginInfo& pluginInfo, bool preserveManualSelection) const
+{
+    const auto previousLatest = pluginInfo.latestVersion;
+    const auto wasDefaultSelected = pluginInfo.selectedVersion.isEmpty()
+                                    || pluginInfo.selectedVersion.equalsIgnoreCase (previousLatest);
+
+    pluginInfo.versions = showPrereleases
+                              ? mergePluginVersions (pluginInfo.stableVersions, pluginInfo.prereleaseVersions)
+                              : pluginInfo.stableVersions;
+    pluginInfo.latestVersion = pluginInfo.versions.isEmpty()
+                                   ? String()
+                                   : pluginInfo.versions[pluginInfo.versions.size() - 1];
+
+    const auto matchedIndex = pluginInfo.versions.indexOf (pluginInfo.selectedVersion, true);
+    if (! preserveManualSelection || wasDefaultSelected || matchedIndex < 0)
+        pluginInfo.selectedVersion = pluginInfo.latestVersion;
+    else
+        pluginInfo.selectedVersion = pluginInfo.versions[matchedIndex];
 }
 
 bool PluginListBoxComponent::refreshCatalog()
@@ -1380,13 +1638,16 @@ bool PluginListBoxComponent::refreshCatalog()
             if (type.equalsIgnoreCase ("CommonLib") || platforms == nullptr || ! platforms->contains (osType))
                 continue;
 
-            auto pluginInfo = createSelectedPluginInfo (entry, installedState, catalog.dependencyVersions);
+            auto pluginInfo = createSelectedPluginInfo (entry, installedState, catalog.dependencyVersions, showPrereleases);
 
-            if (pluginInfo.versions.isEmpty())
+            if (pluginInfo.stableVersions.isEmpty() && pluginInfo.prereleaseVersions.isEmpty())
                 continue;
 
-            if (const auto selectedVersion = selectedVersions[pluginInfo.pluginName]; pluginInfo.versions.contains (selectedVersion))
-                pluginInfo.selectedVersion = selectedVersion;
+            if (const auto selectedVersion = selectedVersions[pluginInfo.pluginName]; selectedVersion.isNotEmpty())
+            {
+                if (const auto matchedIndex = pluginInfo.versions.indexOf (selectedVersion, true); matchedIndex >= 0)
+                    pluginInfo.selectedVersion = pluginInfo.versions[matchedIndex];
+            }
 
             loadedPlugins.push_back (std::move (pluginInfo));
         }
@@ -1395,14 +1656,18 @@ bool PluginListBoxComponent::refreshCatalog()
     allPlugins = std::move (loadedPlugins);
     actionRunner->setDownloadURL (catalog.downloadUrl);
     pluginTable->autoSizeColumn (displayNameColumn);
+    pluginTable->autoSizeColumn (installedVersionColumn);
 
     updatablePlugins.clear();
 
     for (auto& pluginInfo : allPlugins)
     {
+        const auto latestStableVersion = pluginInfo.stableVersions.isEmpty()
+                                             ? String()
+                                             : pluginInfo.stableVersions[pluginInfo.stableVersions.size() - 1];
         pluginInfo.hasUpdate = pluginInfo.installedVersion.isNotEmpty()
-                               && pluginInfo.latestVersion.isNotEmpty()
-                               && pluginInfo.latestVersion.compareNatural (pluginInfo.installedVersion) > 0;
+                               && latestStableVersion.isNotEmpty()
+                               && PluginInstaller::comparePluginVersions (latestStableVersion, pluginInfo.installedVersion) > 0;
 
         if (pluginInfo.hasUpdate)
             updatablePlugins.add (pluginInfo.pluginName);
@@ -1438,6 +1703,9 @@ void PluginListBoxComponent::applyFilters()
 
 bool PluginListBoxComponent::matchesCurrentFilters (const SelectedPluginInfo& pluginInfo) const
 {
+    if (pluginInfo.versions.isEmpty() && pluginInfo.installedVersion.isEmpty())
+        return false;
+
     if (showInstalledOnly && pluginInfo.installedVersion.isEmpty())
         return false;
 
@@ -1531,9 +1799,12 @@ void PluginListBoxComponent::updatePluginState (const SelectedPluginInfo& plugin
 
         currentPlugin.selectedVersion = pluginInfo.selectedVersion;
         currentPlugin.installedVersion = isInstalled ? pluginInfo.installedVersion : String();
+        const auto latestStableVersion = currentPlugin.stableVersions.isEmpty()
+                                             ? String()
+                                             : currentPlugin.stableVersions[currentPlugin.stableVersions.size() - 1];
         currentPlugin.hasUpdate = currentPlugin.installedVersion.isNotEmpty()
-                                  && currentPlugin.latestVersion.isNotEmpty()
-                                  && currentPlugin.latestVersion.compareNatural (currentPlugin.installedVersion) > 0;
+                                  && latestStableVersion.isNotEmpty()
+                                  && PluginInstaller::comparePluginVersions (latestStableVersion, currentPlugin.installedVersion) > 0;
         break;
     }
 
@@ -1545,6 +1816,7 @@ void PluginListBoxComponent::updatePluginState (const SelectedPluginInfo& plugin
             updatablePlugins.add (currentPlugin.pluginName);
     }
 
+    pluginTable->autoSizeColumn (installedVersionColumn);
     applyFilters();
 }
 

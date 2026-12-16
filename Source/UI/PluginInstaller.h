@@ -28,13 +28,14 @@
 #include <vector>
 
 #include "../../JuceLibraryCode/JuceHeader.h"
+#include "../TestableExport.h"
 
 #define WINDOW_TITLE "Plugin Installer"
 
 class MainWindow;
 class PluginInstallerComponent;
 
-class PluginInstaller : public DocumentWindow
+class TESTABLE PluginInstaller : public DocumentWindow
 {
 public:
     /** Creates and launches Plugin Installer window with its components */
@@ -56,6 +57,10 @@ public:
     /** Checks for plugin updates in the background and populates updatablePlugins array.
      *  Returns the number of plugins that have updates available. */
     static int checkForPluginUpdates();
+
+    /** Compares two plugin version strings semantically (ignoring the -API suffix).
+     *  Returns < 0 if lhs < rhs, 0 if equal, or > 0 if lhs > rhs. */
+    static int comparePluginVersions (const String& lhs, const String& rhs);
 
 private:
     WeakReference<PluginInstaller>::Master masterReference;
@@ -79,6 +84,8 @@ struct SelectedPluginInfo
     String latestVersion;
     String installedVersion;
     StringArray versions;
+    StringArray stableVersions;
+    StringArray prereleaseVersions;
     String selectedVersion;
     String lastUpdated;
     String description;
@@ -200,6 +207,8 @@ public:
 
     void setShowInstalledOnly (bool shouldShowInstalledOnly);
 
+    void setShowPrereleases (bool shouldShowPrereleases);
+
     void setTypeFilters (bool shouldShowSources,
                          bool shouldShowFilters,
                          bool shouldShowSinks,
@@ -208,6 +217,8 @@ public:
     bool refreshCatalog();
 
 private:
+    void updateAvailableVersionsForPlugin (SelectedPluginInfo& pluginInfo, bool preserveManualSelection) const;
+
     void applyFilters();
 
     bool matchesCurrentFilters (const SelectedPluginInfo& pluginInfo) const;
@@ -233,6 +244,7 @@ private:
     String searchText;
     FontOptions tableFont, nameFont;
     bool showInstalledOnly = false;
+    bool showPrereleases = false;
     bool showSources = true;
     bool showFilters = true;
     bool showSinks = true;
@@ -272,6 +284,7 @@ private:
 
     std::unique_ptr<Label> typeLabel;
     std::unique_ptr<ToggleButton> filterType, sourceType, sinkType, otherType;
+    std::unique_ptr<ToggleButton> prereleaseButton;
 
     FontOptions font;
 
